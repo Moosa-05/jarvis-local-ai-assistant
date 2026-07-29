@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-heading: 'Space Grotesk', sans-serif;
+    --font-comic: 'Bungee', cursive;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  
+  body {
+    font-family: var(--font-sans);
+    background-color: #0b0d14;
+    color: #f1f5f9;
+  }
+}
+
+/* Subtle Halftone & Grid Patterns for Pop Art Cyberpunk Identity */
+.bg-halftone {
+  background-image: radial-gradient(rgba(255, 230, 0, 0.04) 1.5px, transparent 1.5px), radial-gradient(rgba(0, 240, 255, 0.04) 1.5px, #0b0d14 1.5px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+.bg-grid-pattern {
+  background-size: 40px 40px;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+}
+
+/* Refined Pop Art Hard Shadows (Cleaner, 2.5px offset) */
+.comic-shadow-black {
+  box-shadow: 2.5px 2.5px 0px 0px #000000;
+}
+
+.comic-shadow-cyan {
+  box-shadow: 2.5px 2.5px 0px 0px #00F0FF;
+}
+
+.comic-shadow-yellow {
+  box-shadow: 2.5px 2.5px 0px 0px #FFE600;
+}
+
+.comic-shadow-magenta {
+  box-shadow: 2.5px 2.5px 0px 0px #FF007A;
+}
+
+/* Glow & Accent Utilities */
+.glow-cyan-subtle {
+  box-shadow: 0 0 15px rgba(0, 240, 255, 0.15);
+}
+
+.glow-yellow-subtle {
+  box-shadow: 0 0 15px rgba(255, 230, 0, 0.15);
+}
+
+/* Custom Sleek Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e2436;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #00F0FF;
+}
+
+/* Font Classes */
+.font-comic {
+  font-family: var(--font-comic);
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
