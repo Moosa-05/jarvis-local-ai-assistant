@@ -11,6 +11,7 @@ import {
   MemoryNode,
 } from '../types';
 import { isVisionModel } from '../utils/fileExtractor';
+import { routeModel } from '../utils/modelRouter';
 
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:11434';
 
@@ -69,7 +70,7 @@ const JarvisContext = createContext<JarvisContextType | undefined>(undefined);
 
 const isTauriEnvironment = () =>
   typeof window !== 'undefined' &&
-  ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+  ('__TAURI__' in window || '__TAURI_INTERNALS__' in window);
 
 export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -108,7 +109,10 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (savedModel && result.models.some((m) => m.id === savedModel)) {
               selectedId = savedModel;
             } else {
-              selectedId = result.models[0].id;
+              const qwen3Model = result.models.find(
+                (m) => m.id.includes('qwen3:14b') || m.id.includes('qwen3')
+              );
+              selectedId = qwen3Model ? qwen3Model.id : result.models[0].id;
             }
             setSelectedModel(selectedId);
           } else {
@@ -168,7 +172,10 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (savedModel && fetchedModels.some((m) => m.id === savedModel)) {
             selectedId = savedModel;
           } else {
-            selectedId = fetchedModels[0].id;
+            const qwen3Model = fetchedModels.find(
+              (m) => m.id.includes('qwen3:14b') || m.id.includes('qwen3')
+            );
+            selectedId = qwen3Model ? qwen3Model.id : fetchedModels[0].id;
           }
           setSelectedModel(selectedId);
         } else {
@@ -228,15 +235,46 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const sendMessage = async (content: string, attachedFiles?: AttachedFile[]) => {
     if (!content.trim() && (!attachedFiles || attachedFiles.length === 0)) return;
 
-    if (!settings.selectedModel) {
-      alert('No model selected. Please ensure Ollama has an installed model (e.g. `ollama pull qwen3:8b`).');
+    if (!isOllamaConnected && availableModels.length === 0) {
+      alert('No Ollama models detected. Please start Ollama (`ollama serve`) and ensure models are installed.');
       return;
+    }
+
+    // Evaluate Intelligent Automatic Model Routing
+    const routingResult = routeModel(
+      content,
+      attachedFiles || [],
+      availableModels,
+      settings.selectedModel
+    );
+
+    const routedModelId = routingResult.targetModelId;
+
+    // Embed extracted document text directly into full prompt string so content is NEVER lost
+    let fullPromptContent = content.trim();
+    if (attachedFiles && attachedFiles.length > 0) {
+      const textContexts: string[] = [];
+      for (const f of attachedFiles) {
+        if (f.contentPreview && f.type !== 'image') {
+          if (f.type === 'code') {
+            const ext = f.name.split('.').pop() || '';
+            textContexts.push(`[Attached Source Code File: ${f.name}]\n\`\`\`${ext}\n${f.contentPreview}\n\`\`\``);
+          } else if (f.type === 'pdf' || f.type === 'doc') {
+            textContexts.push(`[Attached Document: ${f.name} (${f.type.toUpperCase()})]\n--- BEGIN FILE CONTENT ---\n${f.contentPreview}\n--- END FILE CONTENT ---`);
+          } else {
+            textContexts.push(`[Attached Text File: ${f.name}]\n${f.contentPreview}`);
+          }
+        }
+      }
+      if (textContexts.length > 0) {
+        fullPromptContent = `${textContexts.join('\n\n')}\n\n${fullPromptContent}`;
+      }
     }
 
     const userMessage: Message = {
       id: `msg-${Date.now()}`,
       sender: 'user',
-      content: content.trim(),
+      content: fullPromptContent,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       attachedFiles,
     };
@@ -252,7 +290,7 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         title: newTitle,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         updatedAt: 'Just now',
-        model: settings.selectedModel,
+        model: routedModelId,
         messages: [userMessage],
       };
       setConversations([currentConv, ...conversations]);
@@ -278,7 +316,7 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sender: 'assistant',
       content: '',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      model: settings.selectedModel,
+      model: routedModelId,
       isThinking: true,
     };
 
@@ -290,13 +328,15 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       )
     );
 
-    // Check vision capabilities
-    const currentModelObj = availableModels.find((m) => m.id === settings.selectedModel);
-    const hasVisionSupport = isVisionModel(settings.selectedModel, currentModelObj?.family);
-    const hasImageAttachments = (attachedFiles || []).some((f) => f.type === 'image' || !!f.base64Data);
+    // Check vision capabilities for routed model
+    const routedModelObj = availableModels.find((m) => m.id === routedModelId);
+    const hasVisionSupport = isVisionModel(routedModelId, routedModelObj?.family);
+    const hasImageAttachments = (attachedFiles || []).some(
+      (f) => f.type === 'image' || !!f.base64Data || f.isScanned || (f.pageImages && f.pageImages.length > 0)
+    );
 
     if (hasImageAttachments && !hasVisionSupport) {
-      const noVisionNotice = `The current model (\`${settings.selectedModel}\`) does not support vision capabilities.\n\nPlease switch to a vision-enabled model (such as **Qwen2.5-VL**, **Qwen2-VL**, **Llama 3.2 Vision**, or **Llava**) in the top model selector to analyze images.`;
+      const noVisionNotice = `The current model (\`${routedModelId}\`) does not support vision capabilities.\n\nPlease switch to a vision-enabled model (such as **qwen2.5vl:7b**, **Qwen2.5-VL**, **Qwen2-VL**, or **Llava**) to analyze images.`;
 
       setConversations((prev) =>
         prev.map((c) =>
@@ -315,7 +355,7 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
-    const existingMessages = (conversations.find((c) => c.id === targetConvId)?.messages || []).concat(userMessage);
+    const existingMessages = (currentConv ? currentConv.messages : []).concat(userMessage);
     const ollamaMessages = [];
 
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
@@ -328,25 +368,22 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const images: string[] = [];
 
       if (m.attachedFiles && m.attachedFiles.length > 0) {
-        const textContexts: string[] = [];
         for (const f of m.attachedFiles) {
           if (f.type === 'image' && f.base64Data) {
-            images.push(f.base64Data);
-          } else if (f.contentPreview) {
-            if (f.type === 'code') {
-              const ext = f.name.split('.').pop() || '';
-              textContexts.push(`[Attached Source Code File: ${f.name}]\n\`\`\`${ext}\n${f.contentPreview}\n\`\`\``);
-            } else if (f.type === 'pdf' || f.type === 'doc') {
-              textContexts.push(`[Attached Document: ${f.name} (${f.type.toUpperCase()})]\n--- BEGIN FILE CONTENT ---\n${f.contentPreview}\n--- END FILE CONTENT ---`);
-            } else {
-              textContexts.push(`[Attached Text File: ${f.name}]\n${f.contentPreview}`);
+            const cleanBase64 = f.base64Data.includes(',') ? f.base64Data.split(',')[1] : f.base64Data;
+            images.push(cleanBase64);
+          }
+          if (f.pageImages && f.pageImages.length > 0) {
+            for (const pImg of f.pageImages) {
+              const cleanBase64 = pImg.includes(',') ? pImg.split(',')[1] : pImg;
+              images.push(cleanBase64);
             }
           }
         }
+      }
 
-        if (textContexts.length > 0) {
-          msgContent = `${textContexts.join('\n\n')}\n\n${msgContent}`;
-        }
+      if (images.length > 0 && !msgContent.trim()) {
+        msgContent = 'Analyze the attached image(s) or scanned document in detail and extract all visible text and details.';
       }
 
       const msgObj: any = {
@@ -361,8 +398,16 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ollamaMessages.push(msgObj);
     }
 
+    // Diagnostic Pipeline Trace Logging
+    console.log(`[Jarvis Payload Trace] Routed Model: ${routedModelId}`);
+    console.log(`[Jarvis Payload Trace] Message Count: ${ollamaMessages.length}`);
+    const lastMsg = ollamaMessages[ollamaMessages.length - 1];
+    console.log(
+      `[Jarvis Payload Trace] Last Message Role: ${lastMsg?.role} | Content Length: ${lastMsg?.content?.length || 0} | Images Attached: ${lastMsg?.images?.length || 0}`
+    );
+
     const payload = {
-      model: settings.selectedModel,
+      model: routedModelId,
       messages: ollamaMessages,
       stream: settings.streamResponse,
       options: {
@@ -373,43 +418,54 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Use native Tauri Rust IPC if running in desktop app
     if (isTauriEnvironment()) {
       const streamId = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      let streamedText = '';
+      let accumulatedText = '';
       let startTime = Date.now();
       let tokenCount = 0;
       let unlisten: (() => void) | null = null;
+      let updateTimer: any = null;
+
+      const flushUpdate = () => {
+        const elapsed = (Date.now() - startTime) / 1000;
+        const tps = elapsed > 0 ? +(tokenCount / elapsed).toFixed(1) : 0;
+
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          content: accumulatedText,
+                          isThinking: false,
+                          stats: {
+                            promptTokens: 0,
+                            completionTokens: tokenCount,
+                            totalTokens: tokenCount,
+                            tokensPerSecond: tps,
+                          },
+                        }
+                      : m
+                  ),
+                }
+              : c
+          )
+        );
+      };
 
       try {
         unlisten = await listen<string>(`ollama-chunk-${streamId}`, (event) => {
           if (event.payload) {
-            streamedText += event.payload;
-            tokenCount++;
-            const elapsed = (Date.now() - startTime) / 1000;
-            const tps = elapsed > 0 ? +(tokenCount / elapsed).toFixed(1) : 0;
+            accumulatedText += event.payload;
+            tokenCount += event.payload.length;
 
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === targetConvId
-                  ? {
-                      ...c,
-                      messages: c.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              content: streamedText,
-                              isThinking: false,
-                              stats: {
-                                promptTokens: 0,
-                                completionTokens: tokenCount,
-                                totalTokens: tokenCount,
-                                tokensPerSecond: tps,
-                              },
-                            }
-                          : m
-                      ),
-                    }
-                  : c
-              )
-            );
+            if (!updateTimer) {
+              updateTimer = setTimeout(() => {
+                flushUpdate();
+                updateTimer = null;
+              }, 30);
+            }
           }
         });
 
@@ -418,6 +474,11 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           payload,
           streamId,
         });
+
+        if (updateTimer) {
+          clearTimeout(updateTimer);
+          updateTimer = null;
+        }
 
         // Ensure final content is synced
         setConversations((prev) =>
@@ -429,7 +490,7 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     m.id === assistantMsgId
                       ? {
                           ...m,
-                          content: fullResponse || streamedText,
+                          content: fullResponse || accumulatedText,
                           isThinking: false,
                         }
                       : m
@@ -439,21 +500,44 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           )
         );
       } catch (err: any) {
-        const errorMsg = `Native Rust IPC Error connecting to Ollama at ${settings.ollamaEndpoint}.\n\nDetails: ${err.message || String(err)}`;
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? { ...m, content: errorMsg, isThinking: false }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
+        if (updateTimer) {
+          clearTimeout(updateTimer);
+          updateTimer = null;
+        }
+
+        // If we already received streamed content, keep the response instead of showing a false error
+        if (accumulatedText.trim().length > 0) {
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === targetConvId
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? { ...m, content: accumulatedText, isThinking: false }
+                        : m
+                    ),
+                  }
+                : c
+            )
+          );
+        } else {
+          const errorMsg = `Native Rust IPC Error connecting to Ollama at ${settings.ollamaEndpoint}.\n\nDetails: ${err.message || String(err)}`;
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === targetConvId
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? { ...m, content: errorMsg, isThinking: false }
+                        : m
+                    ),
+                  }
+                : c
+            )
+          );
+        }
       } finally {
         if (unlisten) unlisten();
       }
@@ -545,7 +629,7 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
         }
       } catch (err: any) {
-        const errorContent = `Could not connect to Ollama at ${settings.ollamaEndpoint}.\n\nPlease check if Ollama is running locally (\`ollama serve\`) and model \`${settings.selectedModel}\` is installed. (${err.message || 'Network Error'})`;
+        const errorContent = `Could not connect to Ollama at ${settings.ollamaEndpoint}.\n\nPlease check if Ollama is running locally (\`ollama serve\`) and model \`${routedModelId}\` is installed. (${err.message || 'Network Error'})`;
         setConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId

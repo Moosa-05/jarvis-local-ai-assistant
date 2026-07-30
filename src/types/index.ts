@@ -11,6 +11,8 @@ export interface AttachedFile {
   contentPreview?: string;
   base64Data?: string;
   mimeType?: string;
+  isScanned?: boolean;
+  pageImages?: string[];
 }
 
 export interface TokenStats {

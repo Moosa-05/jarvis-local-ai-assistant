@@ -17,6 +17,6 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", features = ["json", "stream"] }
+# reqwest kept for check_ollama (GET /api/tags) — no streaming use
+reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
-futures-util = "0.3"

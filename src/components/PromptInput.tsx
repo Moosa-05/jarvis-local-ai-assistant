@@ -127,6 +127,7 @@ export const PromptInput: React.FC = () => {
         ref={fileInputRef}
         onChange={handleFileSelect}
         multiple
+        accept=".pdf,.docx,.doc,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.py,.js,.ts,.tsx,.jsx,.rs,.go,.cpp,.c,.h,.java,.cs,.kt,.html,.css,.scss,.json,.yaml,.yml,.sql,.toml,.sh"
         className="hidden"
       />
 

@@ -33,7 +33,7 @@ export const FileCard: React.FC<FileCardProps> = ({ file, onDelete, compact = fa
       <div className="p-1.5 rounded-md bg-slate-900 border border-slate-700">{getIcon()}</div>
       <div className="flex-1 min-w-0">
         <p className="font-semibold text-slate-100 truncate">{file.name}</p>
-        {!compact && <p className="text-[10px] font-mono text-slate-400">{file.size} • RAG Index Active</p>}
+        {!compact && <p className="text-[10px] font-mono text-slate-400">{file.size} • {file.contentPreview ? 'Contents Extracted' : 'Image / Binary'}</p>}
       </div>
 
       {onDelete && (

@@ -1,9 +1,10 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import mammoth from 'mammoth';
 import { AttachedFile, FileType } from '../types';
 
-// Set pdfjs worker source locally or via cdn fallback if needed
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || '3.11.174'}/pdf.worker.min.js`;
+// Set pdfjs worker source locally from Vite bundled asset
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 export const getFileType = (fileName: string): FileType => {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
@@ -62,6 +63,7 @@ export const isVisionModel = (modelName: string, family?: string): boolean => {
     'bakllava',
     'moondream',
     'qwen2.5-vl',
+    'qwen2.5vl',
     'qwen2-vl',
     'llama3.2-vision',
     'llama-vision',
@@ -82,15 +84,21 @@ export const extractFile = async (file: File, id: string): Promise<AttachedFile>
 
   let contentPreview = '';
   let base64Data: string | undefined = undefined;
+  let isScanned = false;
+  let pageImages: string[] | undefined = undefined;
 
   try {
     if (type === 'image') {
       const dataUrl = await readAsDataURL(file);
-      // Remove header prefix like 'data:image/png;base64,'
-      base64Data = dataUrl.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
-      contentPreview = `[Image: ${file.name} (${size})]`;
+      base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      contentPreview = `[Image Attached: ${file.name} (${size})]`;
     } else if (type === 'pdf') {
-      contentPreview = await extractTextFromPdf(file);
+      const pdfResult = await extractTextFromPdf(file);
+      contentPreview = pdfResult.text;
+      isScanned = pdfResult.isScanned;
+      if (pdfResult.pageImages.length > 0) {
+        pageImages = pdfResult.pageImages;
+      }
     } else if (type === 'doc') {
       contentPreview = await extractTextFromDocx(file);
     } else {
@@ -98,8 +106,13 @@ export const extractFile = async (file: File, id: string): Promise<AttachedFile>
       contentPreview = await readAsText(file);
     }
   } catch (err: any) {
+    console.error(`[Jarvis FileExtractor Error] Failed to extract ${file.name}:`, err);
     contentPreview = `[Error reading file ${file.name}: ${err.message || String(err)}]`;
   }
+
+  console.log(
+    `[Jarvis FileExtractor Pipeline] File: ${file.name} | Type: ${type} | Extracted Characters: ${contentPreview.length} | IsScanned: ${isScanned}`
+  );
 
   return {
     id,
@@ -109,6 +122,8 @@ export const extractFile = async (file: File, id: string): Promise<AttachedFile>
     contentPreview,
     base64Data,
     mimeType: file.type || 'application/octet-stream',
+    isScanned,
+    pageImages,
   };
 };
 
@@ -142,23 +157,65 @@ const readAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
 const extractTextFromDocx = async (file: File): Promise<string> => {
   const arrayBuffer = await readAsArrayBuffer(file);
   const result = await mammoth.extractRawText({ arrayBuffer });
-  return result.value.trim() || `[No readable text found in ${file.name}]`;
+  const text = result.value.trim();
+  console.log(`[Jarvis DOCX Extractor] Successfully parsed DOCX (${text.length} chars)`);
+  return text || `[No readable text found in ${file.name}]`;
 };
 
-const extractTextFromPdf = async (file: File): Promise<string> => {
+const extractTextFromPdf = async (
+  file: File
+): Promise<{ text: string; isScanned: boolean; pageImages: string[] }> => {
   const arrayBuffer = await readAsArrayBuffer(file);
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
   let fullText = '';
+  let totalExtractedLength = 0;
+  const pageImages: string[] = [];
 
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const textContent = await page.getTextContent();
     const pageText = textContent.items
       .map((item: any) => item.str)
-      .join(' ');
-    fullText += `--- Page ${i} ---\n${pageText}\n\n`;
+      .join(' ')
+      .trim();
+
+    totalExtractedLength += pageText.length;
+
+    // If page has very little or no extractable text (Scanned PDF page), render to image for vision OCR
+    if (pageText.length < 15) {
+      try {
+        const viewport = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        canvas.height = viewport.height;
+        canvas.width = viewport.width;
+
+        if (context) {
+          await page.render({ canvasContext: context, viewport, canvas: canvas as any }).promise;
+          const imgDataUrl = canvas.toDataURL('image/png');
+          const base64Str = imgDataUrl.includes(',')
+            ? imgDataUrl.split(',')[1]
+            : imgDataUrl;
+          pageImages.push(base64Str);
+        }
+      } catch (renderErr) {
+        console.warn(`[Jarvis PDF Render Warning] Failed to render page ${i}:`, renderErr);
+      }
+      fullText += `--- Page ${i} (Scanned Image Page) ---\n[Scanned Page ${i} rendered for Vision OCR]\n\n`;
+    } else {
+      fullText += `--- Page ${i} ---\n${pageText}\n\n`;
+    }
   }
 
-  return fullText.trim() || `[No readable text found in PDF ${file.name}]`;
+  const isScanned = pageImages.length > 0 || totalExtractedLength < 30;
+  console.log(
+    `[Jarvis PDF Extractor] Parsed ${pdf.numPages} pages (${totalExtractedLength} chars text, ${pageImages.length} scanned images)`
+  );
+
+  return {
+    text: fullText.trim() || `[No text extracted from PDF ${file.name}]`,
+    isScanned,
+    pageImages,
+  };
 };
