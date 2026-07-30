@@ -10,6 +10,7 @@ import {
   AttachedFile,
   MemoryNode,
 } from '../types';
+import { isVisionModel } from '../utils/fileExtractor';
 
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:11434';
 
@@ -289,6 +290,31 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       )
     );
 
+    // Check vision capabilities
+    const currentModelObj = availableModels.find((m) => m.id === settings.selectedModel);
+    const hasVisionSupport = isVisionModel(settings.selectedModel, currentModelObj?.family);
+    const hasImageAttachments = (attachedFiles || []).some((f) => f.type === 'image' || !!f.base64Data);
+
+    if (hasImageAttachments && !hasVisionSupport) {
+      const noVisionNotice = `The current model (\`${settings.selectedModel}\`) does not support vision capabilities.\n\nPlease switch to a vision-enabled model (such as **Qwen2.5-VL**, **Qwen2-VL**, **Llama 3.2 Vision**, or **Llava**) in the top model selector to analyze images.`;
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, content: noVisionNotice, isThinking: false }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+      return;
+    }
+
     const existingMessages = (conversations.find((c) => c.id === targetConvId)?.messages || []).concat(userMessage);
     const ollamaMessages = [];
 
@@ -299,14 +325,40 @@ export const JarvisProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     for (const m of existingMessages) {
       if (m.isThinking) continue;
       let msgContent = m.content;
+      const images: string[] = [];
+
       if (m.attachedFiles && m.attachedFiles.length > 0) {
-        const filesContext = m.attachedFiles.map((f) => `[Attached file: ${f.name}\n${f.contentPreview || ''}]`).join('\n');
-        msgContent = `${filesContext}\n\n${msgContent}`;
+        const textContexts: string[] = [];
+        for (const f of m.attachedFiles) {
+          if (f.type === 'image' && f.base64Data) {
+            images.push(f.base64Data);
+          } else if (f.contentPreview) {
+            if (f.type === 'code') {
+              const ext = f.name.split('.').pop() || '';
+              textContexts.push(`[Attached Source Code File: ${f.name}]\n\`\`\`${ext}\n${f.contentPreview}\n\`\`\``);
+            } else if (f.type === 'pdf' || f.type === 'doc') {
+              textContexts.push(`[Attached Document: ${f.name} (${f.type.toUpperCase()})]\n--- BEGIN FILE CONTENT ---\n${f.contentPreview}\n--- END FILE CONTENT ---`);
+            } else {
+              textContexts.push(`[Attached Text File: ${f.name}]\n${f.contentPreview}`);
+            }
+          }
+        }
+
+        if (textContexts.length > 0) {
+          msgContent = `${textContexts.join('\n\n')}\n\n${msgContent}`;
+        }
       }
-      ollamaMessages.push({
+
+      const msgObj: any = {
         role: m.sender === 'user' ? 'user' : 'assistant',
         content: msgContent,
-      });
+      };
+
+      if (images.length > 0) {
+        msgObj.images = images;
+      }
+
+      ollamaMessages.push(msgObj);
     }
 
     const payload = {

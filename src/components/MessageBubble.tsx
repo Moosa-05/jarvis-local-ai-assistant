@@ -316,7 +316,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onRetry }
           )}
 
           {/* Formatted Content */}
-          <div className="prose prose-invert max-w-none select-text">{renderContentParts(message.content)}</div>
+          <div className="prose prose-invert max-w-none select-text whitespace-pre-wrap">{renderContentParts(message.content)}</div>
+
+          {/* Footer Bar for User Messages */}
+          {isUser && (
+            <div className="mt-2.5 pt-2 border-t border-slate-700/40 flex items-center justify-end text-xs font-mono text-slate-400 select-none">
+              <button
+                onClick={handleCopy}
+                className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors"
+                title="Copy user prompt"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="text-[11px] text-emerald-400 font-bold">Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-[11px] font-mono">Copy Prompt</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Footer Bar for Assistant Messages */}
           {!isUser && (
@@ -344,10 +367,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, onRetry }
 
                 <button
                   onClick={handleCopy}
-                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-                  title="Copy"
+                  className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-1"
+                  title="Copy response"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-[11px] text-emerald-400 font-bold font-mono">Copied!</span>
+                    </>
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
                 </button>
 
                 {onRetry && (

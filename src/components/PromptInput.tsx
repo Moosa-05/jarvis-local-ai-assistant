@@ -2,12 +2,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useJarvis } from '../context/JarvisContext';
 import { AttachedFile } from '../types';
 import { FileCard } from './FileCard';
-import { Paperclip, Mic, Trash2, ArrowUp, AlertCircle } from 'lucide-react';
+import { extractFile } from '../utils/fileExtractor';
+import { Paperclip, Mic, Trash2, ArrowUp, AlertCircle, Loader2 } from 'lucide-react';
 
 export const PromptInput: React.FC = () => {
   const { sendMessage } = useJarvis();
   const [input, setInput] = useState('');
   const [pendingFiles, setPendingFiles] = useState<AttachedFile[]>([]);
+  const [isReadingFiles, setIsReadingFiles] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
 
@@ -23,7 +25,7 @@ export const PromptInput: React.FC = () => {
   }, [input]);
 
   const handleSend = () => {
-    if (!input.trim() && pendingFiles.length === 0) return;
+    if ((!input.trim() && pendingFiles.length === 0) || isReadingFiles) return;
     sendMessage(input, pendingFiles);
     setInput('');
     setPendingFiles([]);
@@ -40,29 +42,23 @@ export const PromptInput: React.FC = () => {
     }
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files) return;
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
     const fileList = Array.from(e.target.files);
+    setIsReadingFiles(true);
 
-    const newAttachedFiles: AttachedFile[] = fileList.map((f, i) => {
-      const ext = f.name.split('.').pop()?.toLowerCase() || '';
-      let type: AttachedFile['type'] = 'text';
-      if (['pdf'].includes(ext)) type = 'pdf';
-      else if (['ts', 'tsx', 'js', 'py', 'rs', 'json', 'html', 'css'].includes(ext)) type = 'code';
-      else if (['doc', 'docx'].includes(ext)) type = 'doc';
-      else if (['png', 'jpg', 'webp', 'svg'].includes(ext)) type = 'image';
-
-      return {
-        id: `attach-${Date.now()}-${i}`,
-        name: f.name,
-        size: `${(f.size / 1024).toFixed(1)} KB`,
-        type,
-        contentPreview: `File ${f.name} loaded into prompt memory context.`,
-      };
-    });
-
-    setPendingFiles((prev) => [...prev, ...newAttachedFiles]);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    try {
+      const extractedFiles = await Promise.all(
+        fileList.map((f, i) => extractFile(f, `attach-${Date.now()}-${i}`))
+      );
+      setPendingFiles((prev) => [...prev, ...extractedFiles]);
+    } catch (err: any) {
+      setSpeechError(`Error reading attached file: ${err.message || String(err)}`);
+      setTimeout(() => setSpeechError(null), 4000);
+    } finally {
+      setIsReadingFiles(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleRemoveFile = (id: string) => {
@@ -143,12 +139,18 @@ export const PromptInput: React.FC = () => {
           </div>
         )}
 
-        {/* Pending Files Preview */}
-        {pendingFiles.length > 0 && (
-          <div className="flex flex-wrap gap-2 p-2 bg-[#121522] border border-slate-800 rounded-xl shadow-lg">
+        {/* Reading Files Loading State or Pending Files Preview */}
+        {(pendingFiles.length > 0 || isReadingFiles) && (
+          <div className="flex flex-wrap items-center gap-2 p-2 bg-[#121522] border border-slate-800 rounded-xl shadow-lg">
             {pendingFiles.map((file) => (
               <FileCard key={file.id} file={file} onDelete={handleRemoveFile} compact />
             ))}
+            {isReadingFiles && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-[#00F0FF]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00F0FF]" />
+                <span>Extracting file contents...</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -169,8 +171,9 @@ export const PromptInput: React.FC = () => {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-[#00F0FF] hover:bg-slate-800/80 transition-colors"
-                title="Attach Files"
+                disabled={isReadingFiles}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-[#00F0FF] hover:bg-slate-800/80 transition-colors disabled:opacity-50"
+                title="Attach Files (Images, PDF, DOCX, Code, Text)"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -201,9 +204,9 @@ export const PromptInput: React.FC = () => {
             {/* Send Button */}
             <button
               onClick={handleSend}
-              disabled={!input.trim() && pendingFiles.length === 0}
+              disabled={(!input.trim() && pendingFiles.length === 0) || isReadingFiles}
               className={`p-2 rounded-xl transition-all ${
-                input.trim() || pendingFiles.length > 0
+                (input.trim() || pendingFiles.length > 0) && !isReadingFiles
                   ? 'bg-[#FFE600] text-black hover:bg-[#FFD000] shadow-sm'
                   : 'bg-slate-800 text-slate-600 cursor-not-allowed'
               }`}

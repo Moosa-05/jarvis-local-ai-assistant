@@ -9,6 +9,8 @@ export interface AttachedFile {
   type: FileType;
   path?: string;
   contentPreview?: string;
+  base64Data?: string;
+  mimeType?: string;
 }
 
 export interface TokenStats {
